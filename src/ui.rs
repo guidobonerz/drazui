@@ -147,6 +147,8 @@ pub struct Ui {
     pub(crate) popup_prev: Rect,
     pub(crate) popup_cur: Rect,
     pub(crate) in_popup: bool,
+    /// Depth of [`Ui::enabled`] scopes that disable their widgets.
+    pub(crate) disabled: u32,
     store: HashMap<Id, Vec2>,
 }
 
@@ -217,6 +219,7 @@ impl Ui {
             popup_prev: Rect::ZERO,
             popup_cur: Rect::ZERO,
             in_popup: false,
+            disabled: 0,
             store: HashMap::new(),
         }
     }
@@ -273,6 +276,7 @@ impl Ui {
         self.ids.clear();
         self.ids.push(FNV_OFFSET);
         self.next = [None, None];
+        self.disabled = 0;
         self.fill(self.screen, self.theme.bg);
     }
 
@@ -369,6 +373,9 @@ impl Ui {
 
     /// Mouse interaction for a custom widget occupying `rect`.
     pub fn interact(&mut self, id: Id, rect: Rect) -> Resp {
+        if self.disabled > 0 {
+            return Resp::default();
+        }
         let hit = self.hit(rect);
         // The last widget drawn under the cursor wins the press.
         if hit && self.pressed {

@@ -21,6 +21,7 @@
 #[cfg(feature = "ttf")]
 mod font;
 mod cells;
+mod controls;
 mod dialog;
 mod editor;
 mod geom;

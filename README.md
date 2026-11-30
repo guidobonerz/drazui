@@ -47,10 +47,28 @@ you can hand to any window (see `examples/demo.rs` for minifb).
 
 ## Widgets
 
-`label` `button` `checkbox` `radio` `select` `text_edit` `text_area` `number` `selectable`
+`label` `button` `button_colored` `checkbox` `toggle` `slider` `radio` `select` `text_edit` `text_area` `number` `selectable`
 `accordion` `tree_node` / `tree_leaf` `list` `table` `separator` `space`
 
 `list` and `table` are virtualized: the row closure only runs for visible rows.
+
+### Switches, sliders, colored buttons, scopes
+
+```rust
+ui.toggle("Flashing light", &mut flashing);           // switch: grey square left / orange right
+if ui.slider_released("volume", &mut vol, 0.0, 30.0, 1.0) {
+    send_volume(vol);                                // once, at the end of a drag
+}
+if ui.button_colored("Start", Color::hex(0x2e7d32)) { /* ... */ }
+
+ui.font_size(32.0, |ui| ui.label("12:30"));          // bigger text and rows
+ui.enabled(!running, |ui| {                          // faded, ignores the mouse
+    if ui.button("Reset") { /* ... */ }
+});
+```
+
+`slider` returns true on every change during a drag, `slider_released` only
+once when the mouse button goes up. `enabled` scopes nest.
 
 ### Text area
 

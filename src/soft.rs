@@ -167,3 +167,52 @@ impl Canvas {
         }
     }
 }
+
+/// Minimal uncompressed PNG encoder for `0x00RRGGBB` pixels, e.g. a
+/// [`Canvas::buf`] for screenshots and tests.
+pub fn png(w: usize, h: usize, pixels: &[u32]) -> Vec<u8> {
+    fn chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
+        out.extend((data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend(tag);
+        out.extend(data);
+        let mut crc = !0u32;
+        for b in &out[start..] {
+            crc ^= *b as u32;
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 { 0xEDB8_8320 ^ (crc >> 1) } else { crc >> 1 };
+            }
+        }
+        out.extend((!crc).to_be_bytes());
+    }
+    let mut raw = Vec::with_capacity((w * 3 + 1) * h);
+    for row in pixels.chunks(w) {
+        raw.push(0);
+        for p in row {
+            raw.extend([(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+        }
+    }
+    let mut z = vec![0x78, 0x01];
+    let (mut a, mut b) = (1u32, 0u32);
+    let blocks = raw.chunks(65535).count();
+    for (i, block) in raw.chunks(65535).enumerate() {
+        z.push((i + 1 == blocks) as u8);
+        z.extend((block.len() as u16).to_le_bytes());
+        z.extend((!(block.len() as u16)).to_le_bytes());
+        z.extend(block);
+        for v in block {
+            a = (a + *v as u32) % 65521;
+            b = (b + a) % 65521;
+        }
+    }
+    z.extend((b << 16 | a).to_be_bytes());
+    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut ihdr = Vec::new();
+    ihdr.extend((w as u32).to_be_bytes());
+    ihdr.extend((h as u32).to_be_bytes());
+    ihdr.extend([8, 2, 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &ihdr);
+    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
