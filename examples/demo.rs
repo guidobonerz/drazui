@@ -59,6 +59,8 @@ struct App {
     notes: String,
     docs: Vec<&'static str>,
     doc: usize,
+    pan: Vec2,
+    view_zoom: f32,
     first: bool,
 }
 
@@ -90,8 +92,10 @@ impl App {
             filters: [true, false, true, false, false],
             tags: TAGS.to_vec(),
             notes: "Notes\n\nA multi-line text area: click to place the caret,\nthen type. Arrows, Home / End and Page Up / Down move,\nEnter starts a new line, Escape leaves the editor.\n".into(),
-            docs: vec!["main.rs", "ui.rs", "theme.rs"],
+            docs: vec!["notes.txt", "canvas", "theme.rs"],
             doc: 0,
+            pan: vec2(20.0, 20.0),
+            view_zoom: 1.0,
             first: true,
         }
     }
@@ -115,6 +119,45 @@ fn tree(ui: &mut Ui, nodes: &'static [Node], sel: &mut &'static str) {
             *sel = n.0;
         }
     }
+}
+
+/// A viewport: drag with the left or middle button to pan, wheel to zoom
+/// around the mouse, right-click for a menu. A real app renders the content
+/// with its own renderer (see `Canvas::render_with`); this one uses `fill`.
+fn canvas(ui: &mut Ui, pan: &mut Vec2, zoom: &mut f32) {
+    let v = ui.viewport("canvas");
+    for b in [Button::Left, Button::Middle] {
+        let d = v.drag(b);
+        *pan = vec2(pan.x + d.x, pan.y + d.y);
+    }
+    if let (Some(m), true) = (v.mouse, v.scroll.y != 0.0) {
+        let z = (*zoom * 1.25f32.powf(v.scroll.y)).clamp(0.25, 8.0);
+        let k = z / *zoom;
+        *pan = vec2(m.x - (m.x - pan.x) * k, m.y - (m.y - pan.y) * k);
+        *zoom = z;
+    }
+    let (r, t) = (v.rect, ui.theme);
+    let at = |x: f32, y: f32| vec2(r.x + pan.x + x * *zoom, r.y + pan.y + y * *zoom);
+    ui.push_clip(r);
+    let step = 20.0 * *zoom;
+    let mut x = r.x + pan.x.rem_euclid(step);
+    while x < r.right() {
+        let mut y = r.y + pan.y.rem_euclid(step);
+        while y < r.bottom() {
+            ui.fill(Rect::new(x.floor(), y.floor(), 1.0, 1.0), t.text_dim);
+            y += step;
+        }
+        x += step;
+    }
+    let p = at(40.0, 40.0);
+    ui.fill(Rect::new(p.x, p.y, 60.0 * *zoom, 30.0 * *zoom), t.accent);
+    ui.text(vec2(p.x, p.y - t.row_h()), "U1", t.text);
+    ui.pop_clip();
+    ui.context_menu("canvas menu", |ui| {
+        if ui.menu_item("Reset view") {
+            (*pan, *zoom) = (vec2(20.0, 20.0), 1.0);
+        }
+    });
 }
 
 fn build(ui: &mut Ui, app: &mut App) {
@@ -204,6 +247,7 @@ fn build(ui: &mut Ui, app: &mut App) {
     });
     app.first = false;
 
+    let show_canvas = app.docs.get(app.doc) == Some(&"canvas");
     ui.split(
         "main",
         false,
@@ -314,7 +358,11 @@ fn build(ui: &mut Ui, app: &mut App) {
                             ui.list("items", 200, &mut app.item, |ui, i| ui.label(&format!("List item {i}")));
                         },
                         |ui| {
-                            ui.text_area("notes", &mut app.notes);
+                            if show_canvas {
+                                canvas(ui, &mut app.pan, &mut app.view_zoom);
+                            } else {
+                                ui.text_area("notes", &mut app.notes);
+                            }
                         },
                     );
                 },

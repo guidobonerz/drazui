@@ -7,6 +7,7 @@ use crate::geom::{vec2, Color, Rect, Vec2};
 use crate::input::Input;
 use crate::layout::{Kind, Layout, Size};
 use crate::theme::Theme;
+use crate::viewport::ViewportLayer;
 use crate::widgets::Toast;
 
 /// Widget identity. Derived from the label and the id stack ([`Ui::push_id`]).
@@ -114,6 +115,13 @@ pub struct Ui {
     /// Right mouse button went down this frame.
     pub(crate) rpressed: bool,
     was_right: bool,
+    /// Middle mouse button went down this frame.
+    pub(crate) mpressed: bool,
+    was_middle: bool,
+    /// Viewport that owns the right / middle button until it is released.
+    pub(crate) captured: [Id; 2],
+    /// Viewports of this frame, in draw order.
+    pub(crate) viewports: Vec<ViewportLayer>,
     /// Rect of the most recently placed widget or container.
     pub(crate) last: Rect,
     pub(crate) cmds: Vec<Cmd>,
@@ -195,6 +203,10 @@ impl Ui {
             edit_buf: String::new(),
             rpressed: false,
             was_right: false,
+            mpressed: false,
+            was_middle: false,
+            captured: [0; 2],
+            viewports: Vec::new(),
             last: Rect::ZERO,
             cmds: Vec::new(),
             overlay: Vec::new(),
@@ -261,6 +273,9 @@ impl Ui {
         }
         self.rpressed = self.input.right && !self.was_right;
         self.was_right = self.input.right;
+        self.mpressed = self.input.middle && !self.was_middle;
+        self.was_middle = self.input.middle;
+        self.viewports.clear();
         self.last = Rect::ZERO;
         self.prev_focus = self.focus;
         if self.pressed {
@@ -285,6 +300,11 @@ impl Ui {
         debug_assert_eq!(self.layouts.len(), 1, "unbalanced layouts");
         if !self.input.down {
             self.active = 0;
+        }
+        for (cap, down) in self.captured.iter_mut().zip([self.input.right, self.input.middle]) {
+            if !down {
+                *cap = 0;
+            }
         }
         self.cmds.append(&mut self.overlay);
         self.draw_toasts();

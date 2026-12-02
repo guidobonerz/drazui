@@ -32,6 +32,7 @@ mod menu;
 mod number;
 mod theme;
 mod ui;
+mod viewport;
 mod widgets;
 
 #[cfg(feature = "soft")]
@@ -47,3 +48,4 @@ pub use layout::{Side, Size};
 pub use number::Num;
 pub use theme::Theme;
 pub use ui::{Align, Draw, Id, Resp, Ui};
+pub use viewport::{Button, ViewportLayer, ViewportResp};

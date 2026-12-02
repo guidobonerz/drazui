@@ -222,6 +222,35 @@ if let Some(i) = r.closed {                           // close cross clicked
   content it sits under. `status_field` keeps a minimum width so the fields
   after it do not move while its text changes.
 
+### Viewport
+
+An area the application draws itself (a CAD canvas, a 3D view, a plot):
+
+```rust
+let v = ui.viewport("canvas");                  // fills the remaining space
+let pan = v.drag(Button::Middle);               // movement while dragging
+if v.scroll.y != 0.0 { /* zoom around v.mouse */ }
+if v.pressed(Button::Left) { /* pick at v.mouse */ }
+ui.context_menu("canvas menu", |ui| { /* ... */ });
+
+// rendering, with the software canvas:
+canvas.render_with(&ui, |layer, pixels, stride| {
+    // draw into layer.rect (device pixels) of `pixels`
+});
+```
+
+- Positions are in logical units relative to the viewport; `rect_px` is the
+  area in device pixels for the renderer.
+- A press over the viewport captures that button: `dragging` stays true and
+  `mouse` keeps reporting while the mouse is outside, until `released`. Left,
+  right and middle work the same way (`Button::ALL`).
+- While hovered the viewport takes the wheel, so scroll areas around it stay
+  put. Popups and dialogs above it hide it from the mouse.
+- `ui.viewport_layers()` says where each viewport sits in the draw list: draw
+  `ui.draws().take(layer.at)`, then the content, then the rest. Menus, popups,
+  dialogs and toasts come later, so they stay on top. `soft::Canvas::render_with`
+  does this for you; `gpu::Mesh` draws only the UI (the background shows).
+
 ### Dialogs
 
 ```rust

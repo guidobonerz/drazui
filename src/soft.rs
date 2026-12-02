@@ -4,7 +4,7 @@
 
 #[cfg(feature = "ttf")]
 pub use crate::font::Font;
-use crate::{Color, Draw, Rect, Ui};
+use crate::{Color, Draw, Rect, Ui, ViewportLayer};
 use font8x8::{UnicodeFonts, BASIC_FONTS, LATIN_FONTS};
 
 /// Double-buffered render target. Frames are drawn into a hidden back buffer
@@ -94,12 +94,32 @@ impl Canvas {
         if self.shown == Some(print) {
             return false;
         }
+        self.draw(ui, &mut |_, _, _| {});
+        self.shown = Some(print);
+        true
+    }
+
+    /// Like [`render`](Canvas::render), and at each
+    /// [`viewport`](Ui::viewport) calls `paint(layer, pixels, stride)` to draw
+    /// its content into the back buffer: above the viewport background, below
+    /// everything drawn after it (menus, popups, dialogs, toasts). Draw only
+    /// inside `layer.rect`; a row is `stride` pixels long. Always redraws.
+    pub fn render_with(&mut self, ui: &Ui, mut paint: impl FnMut(&ViewportLayer, &mut [u32], usize)) {
+        self.draw(ui, &mut paint);
+        self.shown = None;
+    }
+
+    fn draw(&mut self, ui: &Ui, paint: &mut dyn FnMut(&ViewportLayer, &mut [u32], usize)) {
         let full = [0, 0, self.w as i32, self.h as i32];
         let mut clip = full;
         self.back.fill(0);
         #[cfg(feature = "ttf")]
         let font = ui.font();
-        for d in ui.draws() {
+        let mut layers = ui.viewport_layers().iter().peekable();
+        for (i, d) in ui.draws().enumerate() {
+            while let Some(layer) = layers.next_if(|l| l.at <= i) {
+                paint(layer, &mut self.back, self.w);
+            }
             match d {
                 Draw::Clip(r) => clip = isect(span(r), full),
                 Draw::Rect { rect, color } => self.fill(isect(span(rect), clip), color),
@@ -113,9 +133,10 @@ impl Canvas {
                 }
             }
         }
+        for layer in layers {
+            paint(layer, &mut self.back, self.w);
+        }
         std::mem::swap(&mut self.buf, &mut self.back);
-        self.shown = Some(print);
-        true
     }
 
     fn fill(&mut self, [x0, y0, x1, y1]: Span, c: Color) {
