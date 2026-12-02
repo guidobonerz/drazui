@@ -389,6 +389,10 @@ cargo run --example demo --features wgpu -- --gl      # miniquad, if both featur
   the software renderer, which `tests/wgpu.rs` checks pixel by pixel.
 - The pipeline, bind group, buffers, scissor and viewport the callback sets
   are reset after it returns.
+- `prepare_if_changed` returns false (and uploads nothing) when the frame looks
+  exactly like the prepared one: same draw list, font and size. An app that
+  renders on demand then skips the whole frame, e.g. on mouse moves that change
+  nothing, unless its own viewport content changed.
 - `gpu::Mesh` is shared by both GPU renderers; `Mesh::layers` says where the
   viewports fall between its batches.
 

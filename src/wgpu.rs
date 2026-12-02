@@ -87,6 +87,8 @@ pub struct Renderer {
     srgb: bool,
     /// Target size of the prepared frame, device pixels.
     size: (u32, u32),
+    /// Fingerprint of the prepared frame, `None` before the first one.
+    shown: Option<u64>,
     bytes: Vec<u8>,
 }
 
@@ -194,6 +196,7 @@ impl Renderer {
             indices: buffer(device, "drazui indices", w::BufferUsages::INDEX, 6144 * 4),
             srgb: format.is_srgb(),
             size: (0, 0),
+            shown: None,
             bytes: Vec::new(),
         }
     }
@@ -202,6 +205,26 @@ impl Renderer {
     /// Call it before the render pass begins; `width` x `height` is the size
     /// of the pass target in device pixels (the same size given to `ui.begin`).
     pub fn prepare(&mut self, device: &w::Device, queue: &w::Queue, ui: &Ui, width: u32, height: u32) {
+        self.shown = Some(crate::ui::fingerprint(ui));
+        self.upload(device, queue, ui, width, height);
+    }
+
+    /// Like [`prepare`](Renderer::prepare), but does nothing and returns false
+    /// when the frame would look exactly like the prepared one: same draw
+    /// list, font and target size. Then the application can skip rendering and
+    /// presenting altogether, unless its own viewport content changed (the
+    /// prepared mesh stays valid for [`render`](Renderer::render)).
+    pub fn prepare_if_changed(&mut self, device: &w::Device, queue: &w::Queue, ui: &Ui, width: u32, height: u32) -> bool {
+        let print = crate::ui::fingerprint(ui);
+        if self.shown == Some(print) && self.size == (width, height) {
+            return false;
+        }
+        self.shown = Some(print);
+        self.upload(device, queue, ui, width, height);
+        true
+    }
+
+    fn upload(&mut self, device: &w::Device, queue: &w::Queue, ui: &Ui, width: u32, height: u32) {
         self.size = (width, height);
         self.mesh.build(ui, width as f32, height as f32);
         let mesh = &mut self.mesh;

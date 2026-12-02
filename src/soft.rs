@@ -66,31 +66,11 @@ impl Canvas {
         self.shown = None;
     }
 
-    /// Fingerprint of everything that determines the rendered pixels.
-    fn fingerprint(&self, ui: &Ui) -> u64 {
-        let mut h = 0xcbf2_9ce4_8422_2325u64;
-        let mut add = |v: u32| h = (h ^ v as u64).wrapping_mul(0x0100_0000_01b3);
-        #[cfg(feature = "ttf")]
-        add(ui.font().map_or(0, |f| f.key() as u32));
-        for d in ui.draws() {
-            let (tag, r, color) = match d {
-                Draw::Clip(r) => (1, r, Color(0)),
-                Draw::Rect { rect, color } => (2, rect, color),
-                Draw::Text { pos, text, size, color } => {
-                    text.bytes().for_each(|b| add(b as u32));
-                    (3, Rect::new(pos.x, pos.y, size, text.len() as f32), color)
-                }
-            };
-            [tag, r.x.to_bits(), r.y.to_bits(), r.w.to_bits(), r.h.to_bits(), color.0].into_iter().for_each(&mut add);
-        }
-        h
-    }
-
     /// Renders the last finished frame of `ui` into the back buffer and swaps
     /// it to the front (`buf`). Returns false, without drawing anything, if
     /// the frame is identical to the one already in `buf`.
     pub fn render(&mut self, ui: &Ui) -> bool {
-        let print = self.fingerprint(ui);
+        let print = crate::ui::fingerprint(ui);
         if self.shown == Some(print) {
             return false;
         }

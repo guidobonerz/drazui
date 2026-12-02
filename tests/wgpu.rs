@@ -175,3 +175,32 @@ fn wgpu_matches_the_software_renderer() {
     eprintln!("{differ} of {} pixels differ from the software renderer", W * H);
     assert!(differ * 1000 < (W * H) as usize, "{differ} of {} pixels differ from the software renderer", W * H);
 }
+
+#[test]
+fn prepare_if_changed_skips_identical_frames() {
+    let Some((device, queue)) = gpu() else {
+        eprintln!("skipped: no wgpu adapter");
+        return;
+    };
+    let mut ui = Ui::with_bitmap_font();
+    let mut renderer = Renderer::new(&device, w::TextureFormat::Rgba8Unorm, 1);
+    let frame = |ui: &mut Ui, mouse: Vec2| {
+        ui.input.mouse = mouse;
+        ui.begin(W as f32, H as f32);
+        ui.button("Button");
+        ui.label("Label");
+        ui.end();
+    };
+    let away = vec2(300.0, 190.0);
+    frame(&mut ui, away);
+    assert!(renderer.prepare_if_changed(&device, &queue, &ui, W, H), "first frame");
+    frame(&mut ui, away);
+    assert!(!renderer.prepare_if_changed(&device, &queue, &ui, W, H), "nothing changed");
+    frame(&mut ui, vec2(310.0, 180.0));
+    assert!(!renderer.prepare_if_changed(&device, &queue, &ui, W, H), "mouse moved over empty space");
+    frame(&mut ui, vec2(10.0, 8.0));
+    assert!(renderer.prepare_if_changed(&device, &queue, &ui, W, H), "hover highlight");
+    assert!(renderer.prepare_if_changed(&device, &queue, &ui, W, H + 10), "target resized");
+    renderer.prepare(&device, &queue, &ui, W, H);
+    assert!(!renderer.prepare_if_changed(&device, &queue, &ui, W, H), "prepare records the frame too");
+}
