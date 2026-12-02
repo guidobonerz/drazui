@@ -198,6 +198,30 @@ ui.flow(|ui| {
   seconds; feed `ui.input.dt` (frame time) so they expire in real time.
 - Menus are one level deep (no submenus).
 
+### Tabs and status bar
+
+```rust
+ui.status_bar(|ui| {                                  // docks to the bottom
+    ui.label("Ready");
+    ui.status_field(&format!("X {x:.2}  Y {y:.2}"), 140.0); // fixed min width
+    ui.status_field("mm", 40.0);
+});
+
+let r = ui.tabs("docs", &mut active, &titles, true);   // bound to the index
+if let Some(i) = r.closed {                           // close cross clicked
+    titles.remove(i);
+    if active > i { active -= 1; }
+}
+```
+
+- `tabs` lays its tabs out in a row of its own; put it in a top `dock` above
+  the content, inside a `row` if other widgets (a "+" tool) follow it.
+  It only reports a close, so the caller decides (ask to save first, etc.).
+  An out-of-range `active` is clamped to the last tab.
+- `status_bar` is the bottom counterpart of `toolbar`: call it before the
+  content it sits under. `status_field` keeps a minimum width so the fields
+  after it do not move while its text changes.
+
 ### Dialogs
 
 ```rust

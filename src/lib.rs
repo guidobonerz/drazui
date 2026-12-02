@@ -20,6 +20,7 @@
 
 #[cfg(feature = "ttf")]
 mod font;
+mod bars;
 mod cells;
 mod controls;
 mod dialog;
@@ -39,6 +40,7 @@ pub mod soft;
 #[cfg(feature = "gpu")]
 pub mod gpu;
 
+pub use bars::TabsResp;
 pub use geom::{vec2, Color, Rect, Vec2};
 pub use input::{Input, Key};
 pub use layout::{Side, Size};

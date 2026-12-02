@@ -57,6 +57,8 @@ struct App {
     filters: [bool; 5],
     tags: Vec<&'static str>,
     notes: String,
+    docs: Vec<&'static str>,
+    doc: usize,
     first: bool,
 }
 
@@ -88,6 +90,8 @@ impl App {
             filters: [true, false, true, false, false],
             tags: TAGS.to_vec(),
             notes: "Notes\n\nA multi-line text area: click to place the caret,\nthen type. Arrows, Home / End and Page Up / Down move,\nEnter starts a new line, Escape leaves the editor.\n".into(),
+            docs: vec!["main.rs", "ui.rs", "theme.rs"],
+            doc: 0,
             first: true,
         }
     }
@@ -167,12 +171,27 @@ fn build(ui: &mut Ui, app: &mut App) {
         }
     });
 
-    ui.dock(Side::Bottom, bar, |ui| {
+    ui.status_bar(|ui| {
         let row = app.row.map_or("-".into(), |r| app.files[r].name.clone());
-        ui.label_dim(&format!(
-            "clicks {} | name \"{}\" | mode {} | tree {} | table {} | list {:?}",
-            app.clicks, app.name, app.mode, app.file, row, app.item
-        ));
+        ui.label_dim(&format!("mode {} | tree {} | table {}", app.mode, app.file, row));
+        ui.status_field(&format!("clicks {}", app.clicks), 80.0);
+        ui.status_field(app.docs.get(app.doc).copied().unwrap_or("-"), 80.0);
+    });
+
+    ui.dock(Side::Top, bar, |ui| {
+        ui.row(|ui| {
+            let r = ui.tabs("docs", &mut app.doc, &app.docs, true);
+            if let Some(i) = r.closed {
+                ui.toast(&format!("Closed {}", app.docs.remove(i)));
+                if app.doc > i {
+                    app.doc -= 1;
+                }
+            }
+            if ui.tool("+") {
+                app.docs.push(["lib.rs", "menu.rs", "soft.rs"][app.docs.len() % 3]);
+                app.doc = app.docs.len() - 1;
+            }
+        });
     });
 
     ui.dock(Side::Left, 110.0, |ui| {
