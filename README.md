@@ -45,6 +45,23 @@ swaps it into `canvas.buf` (`0x00RRGGBB`) when the frame is complete. It returns
 `false` and skips drawing when nothing changed since the last frame. `buf` is a buffer
 you can hand to any window (see `examples/demo.rs` for minifb).
 
+### Input and shortcuts
+
+Besides `down` (left) and `right`, `Input` has `middle` (middle mouse button) and
+the modifiers `shift`, `ctrl`, `alt` and `meta` (Windows / Super / Command).
+Backends push `Key::Char(c)` for letter, digit, punctuation and space keys
+(lowercase, unshifted) and `Key::F(n)` for function keys. `Key::Char` comes in
+addition to `input.text`, so skip shortcuts while a field has focus:
+
+```rust
+if !ui.wants_keyboard() && ui.input.shortcut(true, false, false, Key::Char('s')) {
+    save(); // Ctrl + S, or Command + S on macOS (`Input::command`)
+}
+if ui.input.pressed(Key::F(5)) { run(); }
+```
+
+All of these default to off, so a backend that does not set them keeps working.
+
 ## Widgets
 
 `label` `button` `button_colored` `checkbox` `toggle` `slider` `radio` `select` `text_edit` `text_area` `number` `selectable`

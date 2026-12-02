@@ -230,6 +230,7 @@ fn run_soft(title: &str, mut ui: Ui, mut build: impl FnMut(&mut Ui), shot: Optio
         }
         ui.input.down = window.get_mouse_down(minifb::MouseButton::Left);
         ui.input.right = window.get_mouse_down(minifb::MouseButton::Right);
+        ui.input.middle = window.get_mouse_down(minifb::MouseButton::Middle);
         ui.input.dt = last_frame.elapsed().as_secs_f32();
         last_frame = std::time::Instant::now();
         if let Some((x, y)) = window.get_scroll_wheel() {
@@ -239,8 +240,16 @@ fn run_soft(title: &str, mut ui: Ui, mut build: impl FnMut(&mut Ui), shot: Optio
         }
         use minifb::Key as K;
         let ctrl = window.is_key_down(K::LeftCtrl) || window.is_key_down(K::RightCtrl);
+        ui.input.ctrl = ctrl;
         ui.input.shift = window.is_key_down(K::LeftShift) || window.is_key_down(K::RightShift);
+        ui.input.alt = window.is_key_down(K::LeftAlt) || window.is_key_down(K::RightAlt);
+        ui.input.meta = window.is_key_down(K::LeftSuper) || window.is_key_down(K::RightSuper);
         for k in window.get_keys_pressed(minifb::KeyRepeat::Yes) {
+            let editing = ctrl && matches!(k, K::A | K::C | K::X | K::V);
+            if let Some(key) = minifb_extra_key(k).filter(|_| !editing) {
+                ui.input.keys.push(key);
+                continue;
+            }
             ui.input.keys.push(match k {
                 K::A if ctrl => Key::SelectAll,
                 K::C if ctrl => Key::Copy,
@@ -276,6 +285,42 @@ fn run_soft(title: &str, mut ui: Ui, mut build: impl FnMut(&mut Ui), shot: Optio
     }
 }
 
+/// `Key::Char` and `Key::F` for a minifb key; `None` for the keys handled in
+/// the main match.
+fn minifb_extra_key(k: minifb::Key) -> Option<Key> {
+    use minifb::Key as K;
+    let letters = [
+        K::A, K::B, K::C, K::D, K::E, K::F, K::G, K::H, K::I, K::J, K::K, K::L, K::M,
+        K::N, K::O, K::P, K::Q, K::R, K::S, K::T, K::U, K::V, K::W, K::X, K::Y, K::Z,
+    ];
+    let digits = [K::Key0, K::Key1, K::Key2, K::Key3, K::Key4, K::Key5, K::Key6, K::Key7, K::Key8, K::Key9];
+    let fkeys = [K::F1, K::F2, K::F3, K::F4, K::F5, K::F6, K::F7, K::F8, K::F9, K::F10, K::F11, K::F12, K::F13, K::F14, K::F15];
+    if let Some(i) = letters.iter().position(|&l| l == k) {
+        return Some(Key::Char((b'a' + i as u8) as char));
+    }
+    if let Some(i) = digits.iter().position(|&d| d == k) {
+        return Some(Key::Char((b'0' + i as u8) as char));
+    }
+    if let Some(i) = fkeys.iter().position(|&f| f == k) {
+        return Some(Key::F(i as u8 + 1));
+    }
+    Some(Key::Char(match k {
+        K::Space => ' ',
+        K::Minus => '-',
+        K::Equal => '=',
+        K::Comma => ',',
+        K::Period => '.',
+        K::Slash => '/',
+        K::Semicolon => ';',
+        K::Apostrophe => '\'',
+        K::LeftBracket => '[',
+        K::RightBracket => ']',
+        K::Backslash => '\\',
+        K::Backquote => '`',
+        _ => return None,
+    }))
+}
+
 // ---- OpenGL renderer + miniquad ----------------------------------------------
 
 #[cfg(feature = "gpu")]
@@ -309,7 +354,50 @@ mod gpu {
         });
     }
 
+    /// `Key::Char` and `Key::F` for a miniquad key code.
+    fn extra_key(k: KeyCode) -> Option<Key> {
+        use KeyCode as K;
+        let letters = [
+            K::A, K::B, K::C, K::D, K::E, K::F, K::G, K::H, K::I, K::J, K::K, K::L, K::M,
+            K::N, K::O, K::P, K::Q, K::R, K::S, K::T, K::U, K::V, K::W, K::X, K::Y, K::Z,
+        ];
+        let digits = [K::Key0, K::Key1, K::Key2, K::Key3, K::Key4, K::Key5, K::Key6, K::Key7, K::Key8, K::Key9];
+        let fkeys = [
+            K::F1, K::F2, K::F3, K::F4, K::F5, K::F6, K::F7, K::F8, K::F9, K::F10, K::F11, K::F12,
+            K::F13, K::F14, K::F15, K::F16, K::F17, K::F18, K::F19, K::F20, K::F21, K::F22, K::F23, K::F24,
+        ];
+        if let Some(i) = letters.iter().position(|&l| l == k) {
+            return Some(Key::Char((b'a' + i as u8) as char));
+        }
+        if let Some(i) = digits.iter().position(|&d| d == k) {
+            return Some(Key::Char((b'0' + i as u8) as char));
+        }
+        if let Some(i) = fkeys.iter().position(|&f| f == k) {
+            return Some(Key::F(i as u8 + 1));
+        }
+        Some(Key::Char(match k {
+            K::Space => ' ',
+            K::Minus => '-',
+            K::Equal => '=',
+            K::Comma => ',',
+            K::Period => '.',
+            K::Slash => '/',
+            K::Semicolon => ';',
+            K::Apostrophe => '\'',
+            K::LeftBracket => '[',
+            K::RightBracket => ']',
+            K::Backslash => '\\',
+            K::GraveAccent => '`',
+            _ => return None,
+        }))
+    }
+
     impl<B: FnMut(&mut Ui)> Stage<B> {
+        fn set_mods(&mut self, mods: KeyMods) {
+            let input = &mut self.ui.input;
+            (input.shift, input.ctrl, input.alt, input.meta) = (mods.shift, mods.ctrl, mods.alt, mods.logo);
+        }
+
         /// Renders into an offscreen texture, reads it back and saves it.
         fn screenshot(&mut self, args: &[String]) {
             let (w, h) = SIZE;
@@ -372,6 +460,7 @@ mod gpu {
             match button {
                 MouseButton::Left => self.ui.input.down = true,
                 MouseButton::Right => self.ui.input.right = true,
+                MouseButton::Middle => self.ui.input.middle = true,
                 _ => {}
             }
         }
@@ -380,6 +469,7 @@ mod gpu {
             match button {
                 MouseButton::Left => self.ui.input.down = false,
                 MouseButton::Right => self.ui.input.right = false,
+                MouseButton::Middle => self.ui.input.middle = false,
                 _ => {}
             }
         }
@@ -397,11 +487,15 @@ mod gpu {
         }
 
         fn key_up_event(&mut self, _key: KeyCode, mods: KeyMods) {
-            self.ui.input.shift = mods.shift;
+            self.set_mods(mods);
         }
 
         fn key_down_event(&mut self, key: KeyCode, mods: KeyMods, _repeat: bool) {
-            self.ui.input.shift = mods.shift;
+            self.set_mods(mods);
+            let editing = mods.ctrl && matches!(key, KeyCode::A | KeyCode::C | KeyCode::X | KeyCode::V);
+            if let Some(k) = extra_key(key).filter(|_| !editing) {
+                return self.ui.input.keys.push(k);
+            }
             self.ui.input.keys.push(match key {
                 KeyCode::A if mods.ctrl => Key::SelectAll,
                 KeyCode::C if mods.ctrl => Key::Copy,
