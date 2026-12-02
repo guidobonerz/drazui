@@ -2,11 +2,13 @@
 //!
 //! Default: minifb window + software renderer.
 //! With `--features gpu`: miniquad window + OpenGL renderer.
+//! With `--features wgpu`: winit window + wgpu renderer (preferred over `gpu`).
 //!
 //! Command line options handled here:
 //!   --font <file> [size]          use another .ttf/.otf/.woff font
 //!   --bitmap                      use the 8x8 bitmap font
-//!   --soft                        software renderer even if the gpu feature is on
+//!   --soft                        software renderer even if a GPU feature is on
+//!   --gl                          miniquad (OpenGL) even if the wgpu feature is on
 //!   --shot <out.png> [steps]...   render one 960x600 image without a visible
 //!                                 UI loop; steps are `x y` (click at device
 //!                                 pixel), `rx y` (right click) or `t:text`
@@ -34,12 +36,18 @@ pub fn run(title: &str, mut ui: Ui, build: impl FnMut(&mut Ui) + 'static) {
         ui.theme.font_size = 8.0;
     }
     let soft = args.iter().position(|a| a == "--soft").map(|i| args.remove(i)).is_some();
+    let gl = args.iter().position(|a| a == "--gl").map(|i| args.remove(i)).is_some();
     let shot = (args.first().map(String::as_str) == Some("--shot")).then(|| args[1..].to_vec());
 
+    #[cfg(feature = "wgpu")]
+    if !soft && !gl {
+        return wgpu::run(title, ui, build, shot);
+    }
     #[cfg(feature = "gpu")]
     if !soft {
         return gpu::run(title, ui, build, shot);
     }
+    let _ = gl;
     let _ = soft;
     run_soft(title, ui, build, shot);
 }
@@ -525,3 +533,314 @@ mod gpu {
 }
 
 use drazui::soft::png;
+
+// ---- wgpu renderer + winit ----------------------------------------------------
+
+#[cfg(feature = "wgpu")]
+mod wgpu {
+    use super::{clip, png, script, SIZE};
+    use drazui::wgpu::{wgpu as w, Renderer};
+    use drazui::{vec2, Key, Ui};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use winit::application::ApplicationHandler;
+    use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+    use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+    use winit::keyboard::{Key as WKey, KeyCode, NamedKey, PhysicalKey};
+    use winit::window::{Window, WindowId};
+
+    struct Gfx {
+        window: Arc<Window>,
+        surface: w::Surface<'static>,
+        config: w::SurfaceConfiguration,
+        device: w::Device,
+        queue: w::Queue,
+        renderer: Renderer,
+    }
+
+    struct App<B> {
+        title: String,
+        ui: Ui,
+        build: B,
+        gfx: Option<Gfx>,
+        last_frame: Instant,
+    }
+
+    pub fn run(title: &str, ui: Ui, build: impl FnMut(&mut Ui) + 'static, shot: Option<Vec<String>>) {
+        if let Some(args) = shot {
+            return screenshot(ui, build, &args);
+        }
+        let event_loop = EventLoop::new().expect("event loop");
+        let mut app = App { title: title.into(), ui, build, gfx: None, last_frame: Instant::now() };
+        event_loop.run_app(&mut app).expect("run");
+    }
+
+    fn adapter(instance: &w::Instance, surface: Option<&w::Surface>) -> w::Adapter {
+        let opts = w::RequestAdapterOptions { compatible_surface: surface, ..Default::default() };
+        pollster::block_on(instance.request_adapter(&opts)).expect("no GPU adapter")
+    }
+
+    fn device(adapter: &w::Adapter) -> (w::Device, w::Queue) {
+        pollster::block_on(adapter.request_device(&w::DeviceDescriptor::default())).expect("device")
+    }
+
+    /// Renders the scripted frames offscreen, without a window.
+    fn screenshot(mut ui: Ui, mut build: impl FnMut(&mut Ui), args: &[String]) {
+        let (wd, ht) = (SIZE.0 as u32, SIZE.1 as u32);
+        script(&mut ui, &args[1..], &mut |ui| {
+            ui.begin(wd as f32, ht as f32);
+            build(ui);
+            ui.end();
+        });
+        let instance = w::Instance::new(w::InstanceDescriptor::new_without_display_handle_from_env());
+        let (device, queue) = device(&adapter(&instance, None));
+        let format = w::TextureFormat::Rgba8Unorm;
+        let size = w::Extent3d { width: wd, height: ht, depth_or_array_layers: 1 };
+        let target = device.create_texture(&w::TextureDescriptor {
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: w::TextureDimension::D2,
+            format,
+            usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let mut renderer = Renderer::new(&device, format, 1);
+        renderer.prepare(&device, &queue, &ui, wd, ht);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        let view = target.create_view(&Default::default());
+        render_pass(&mut encoder, &view, &renderer);
+        let row = (wd * 4).next_multiple_of(256);
+        let readback = device.create_buffer(&w::BufferDescriptor {
+            label: None,
+            size: (row * ht) as u64,
+            usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let layout = w::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None };
+        encoder.copy_texture_to_buffer(target.as_image_copy(), w::TexelCopyBufferInfo { buffer: &readback, layout }, size);
+        queue.submit([encoder.finish()]);
+        readback.slice(..).map_async(w::MapMode::Read, |r| r.expect("map"));
+        device.poll(w::PollType::Wait { submission_index: None, timeout: None }).expect("poll");
+        let bytes = readback.slice(..).get_mapped_range().expect("mapped").to_vec();
+        let pixels: Vec<u32> = bytes
+            .chunks(row as usize)
+            .flat_map(|r| r[..wd as usize * 4].chunks(4).map(|p| (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32))
+            .collect();
+        std::fs::write(&args[0], png(wd as usize, ht as usize, &pixels)).expect("write png");
+    }
+
+    /// One pass that clears `view` and draws the UI (no viewport content).
+    fn render_pass(encoder: &mut w::CommandEncoder, view: &w::TextureView, renderer: &Renderer) {
+        let mut pass = encoder.begin_render_pass(&w::RenderPassDescriptor {
+            label: Some("ui"),
+            color_attachments: &[Some(w::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: w::Operations { load: w::LoadOp::Clear(w::Color::BLACK), store: w::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        renderer.render(&mut pass, |_, _| {});
+    }
+
+    /// `Key::Char` (unshifted, lowercase) and `Key::F` for a physical key.
+    fn char_key(code: KeyCode) -> Option<Key> {
+        use KeyCode as K;
+        let letters = [
+            K::KeyA, K::KeyB, K::KeyC, K::KeyD, K::KeyE, K::KeyF, K::KeyG, K::KeyH, K::KeyI, K::KeyJ, K::KeyK, K::KeyL, K::KeyM,
+            K::KeyN, K::KeyO, K::KeyP, K::KeyQ, K::KeyR, K::KeyS, K::KeyT, K::KeyU, K::KeyV, K::KeyW, K::KeyX, K::KeyY, K::KeyZ,
+        ];
+        let digits = [K::Digit0, K::Digit1, K::Digit2, K::Digit3, K::Digit4, K::Digit5, K::Digit6, K::Digit7, K::Digit8, K::Digit9];
+        let fkeys = [
+            K::F1, K::F2, K::F3, K::F4, K::F5, K::F6, K::F7, K::F8, K::F9, K::F10, K::F11, K::F12,
+            K::F13, K::F14, K::F15, K::F16, K::F17, K::F18, K::F19, K::F20, K::F21, K::F22, K::F23, K::F24,
+        ];
+        if let Some(i) = letters.iter().position(|&l| l == code) {
+            return Some(Key::Char((b'a' + i as u8) as char));
+        }
+        if let Some(i) = digits.iter().position(|&d| d == code) {
+            return Some(Key::Char((b'0' + i as u8) as char));
+        }
+        if let Some(i) = fkeys.iter().position(|&f| f == code) {
+            return Some(Key::F(i as u8 + 1));
+        }
+        Some(Key::Char(match code {
+            K::Space => ' ',
+            K::Minus => '-',
+            K::Equal => '=',
+            K::Comma => ',',
+            K::Period => '.',
+            K::Slash => '/',
+            K::Semicolon => ';',
+            K::Quote => '\'',
+            K::BracketLeft => '[',
+            K::BracketRight => ']',
+            K::Backslash => '\\',
+            K::Backquote => '`',
+            _ => return None,
+        }))
+    }
+
+    fn named_key(k: &WKey) -> Option<Key> {
+        let WKey::Named(n) = k else { return None };
+        Some(match n {
+            NamedKey::ArrowLeft => Key::Left,
+            NamedKey::ArrowRight => Key::Right,
+            NamedKey::ArrowUp => Key::Up,
+            NamedKey::ArrowDown => Key::Down,
+            NamedKey::PageUp => Key::PageUp,
+            NamedKey::PageDown => Key::PageDown,
+            NamedKey::Home => Key::Home,
+            NamedKey::End => Key::End,
+            NamedKey::Backspace => Key::Backspace,
+            NamedKey::Delete => Key::Delete,
+            NamedKey::Enter => Key::Enter,
+            NamedKey::Escape => Key::Escape,
+            _ => return None,
+        })
+    }
+
+    impl<B: FnMut(&mut Ui)> App<B> {
+        fn redraw(&mut self) {
+            let Some(g) = &mut self.gfx else { return };
+            let now = Instant::now();
+            self.ui.input.dt = (now - self.last_frame).as_secs_f32();
+            self.last_frame = now;
+            let (wd, ht) = (g.config.width, g.config.height);
+            self.ui.begin(wd as f32, ht as f32);
+            (self.build)(&mut self.ui);
+            self.ui.end();
+            if let Some(text) = self.ui.take_copied() {
+                clip::set(text);
+            }
+            let frame = match g.surface.get_current_texture() {
+                w::CurrentSurfaceTexture::Success(f) | w::CurrentSurfaceTexture::Suboptimal(f) => f,
+                _ => {
+                    g.surface.configure(&g.device, &g.config);
+                    return g.window.request_redraw();
+                }
+            };
+            g.renderer.prepare(&g.device, &g.queue, &self.ui, wd, ht);
+            let mut encoder = g.device.create_command_encoder(&Default::default());
+            let view = frame.texture.create_view(&Default::default());
+            render_pass(&mut encoder, &view, &g.renderer);
+            g.queue.submit([encoder.finish()]);
+            g.window.pre_present_notify();
+            g.queue.present(frame);
+        }
+    }
+
+    impl<B: FnMut(&mut Ui)> ApplicationHandler for App<B> {
+        fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+            if self.gfx.is_some() {
+                return;
+            }
+            let attrs = Window::default_attributes()
+                .with_title(&self.title)
+                .with_inner_size(winit::dpi::LogicalSize::new(SIZE.0 as f64, SIZE.1 as f64));
+            let window = Arc::new(event_loop.create_window(attrs).expect("window"));
+            let display = Box::new(event_loop.owned_display_handle());
+            let instance = w::Instance::new(w::InstanceDescriptor::new_with_display_handle_from_env(display));
+            let surface = instance.create_surface(window.clone()).expect("surface");
+            let adapter = adapter(&instance, Some(&surface));
+            let (device, queue) = device(&adapter);
+            let caps = surface.get_capabilities(&adapter);
+            let format = caps.formats.iter().copied().find(|f| !f.is_srgb()).unwrap_or(caps.formats[0]);
+            let size = window.inner_size();
+            let config = w::SurfaceConfiguration {
+                usage: w::TextureUsages::RENDER_ATTACHMENT,
+                format,
+                width: size.width.max(1),
+                height: size.height.max(1),
+                present_mode: w::PresentMode::AutoVsync,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: caps.alpha_modes[0],
+                view_formats: vec![],
+                color_space: w::SurfaceColorSpace::Auto,
+            };
+            surface.configure(&device, &config);
+            let renderer = Renderer::new(&device, format, 1);
+            eprintln!("wgpu: {} ({:?}), {format:?}", adapter.get_info().name, adapter.get_info().backend);
+            self.gfx = Some(Gfx { window, surface, config, device, queue, renderer });
+            // redraw at least every 100 ms, so toasts expire without input
+            event_loop.set_control_flow(ControlFlow::wait_duration(Duration::from_millis(100)));
+        }
+
+        fn about_to_wait(&mut self, _: &ActiveEventLoop) {
+            if let Some(g) = &self.gfx {
+                g.window.request_redraw();
+            }
+        }
+
+        fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+            let input = &mut self.ui.input;
+            match event {
+                WindowEvent::CloseRequested => event_loop.exit(),
+                WindowEvent::Resized(size) => {
+                    if let Some(g) = &mut self.gfx {
+                        (g.config.width, g.config.height) = (size.width.max(1), size.height.max(1));
+                        g.surface.configure(&g.device, &g.config);
+                    }
+                }
+                WindowEvent::RedrawRequested => self.redraw(),
+                WindowEvent::CursorMoved { position, .. } => input.mouse = vec2(position.x as f32, position.y as f32),
+                WindowEvent::MouseInput { state, button, .. } => {
+                    let down = state == ElementState::Pressed;
+                    match button {
+                        MouseButton::Left => input.down = down,
+                        MouseButton::Right => input.right = down,
+                        MouseButton::Middle => input.middle = down,
+                        _ => {}
+                    }
+                }
+                WindowEvent::MouseWheel { delta, .. } => {
+                    let (x, y) = match delta {
+                        MouseScrollDelta::LineDelta(x, y) => (x, y),
+                        MouseScrollDelta::PixelDelta(p) => (p.x as f32 / 20.0, p.y as f32 / 20.0),
+                    };
+                    input.scroll = vec2(input.scroll.x + x, input.scroll.y + y);
+                }
+                WindowEvent::ModifiersChanged(m) => {
+                    let s = m.state();
+                    (input.shift, input.ctrl, input.alt, input.meta) = (s.shift_key(), s.control_key(), s.alt_key(), s.super_key());
+                }
+                WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                    let command = input.command();
+                    let code = match event.physical_key {
+                        PhysicalKey::Code(c) => Some(c),
+                        PhysicalKey::Unidentified(_) => None,
+                    };
+                    let edit = match code {
+                        Some(KeyCode::KeyA) if command => Some(Key::SelectAll),
+                        Some(KeyCode::KeyC) if command => Some(Key::Copy),
+                        Some(KeyCode::KeyX) if command => Some(Key::Cut),
+                        Some(KeyCode::KeyV) if command => Some(Key::Paste),
+                        _ => None,
+                    };
+                    if edit == Some(Key::Paste) {
+                        if let Some(text) = clip::get() {
+                            self.ui.clipboard = text;
+                        }
+                    }
+                    let input = &mut self.ui.input;
+                    if let Some(key) = edit.or_else(|| named_key(&event.logical_key)).or_else(|| code.and_then(char_key)) {
+                        input.keys.push(key);
+                    }
+                    if let (Some(text), None) = (&event.text, edit) {
+                        input.text.extend(text.chars().filter(|c| !c.is_control()));
+                    }
+                }
+                _ => return,
+            }
+            if let Some(g) = &self.gfx {
+                g.window.request_redraw();
+            }
+        }
+    }
+}

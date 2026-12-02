@@ -41,6 +41,12 @@ pub mod soft;
 #[cfg(feature = "gpu")]
 pub mod gpu;
 
+#[cfg(any(feature = "gpu", feature = "wgpu"))]
+mod mesh;
+
+#[cfg(feature = "wgpu")]
+pub mod wgpu;
+
 pub use bars::TabsResp;
 pub use geom::{vec2, Color, Rect, Vec2};
 pub use input::{Input, Key};

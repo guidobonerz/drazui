@@ -13,17 +13,22 @@ soft = ["dep:font8x8"]
 ttf = ["soft", "dep:fontdue", "dep:miniz_oxide"]
 # Hardware-accelerated renderer (OpenGL via miniquad).
 gpu = ["soft", "dep:miniquad"]
+# Hardware-accelerated renderer on wgpu (Vulkan, Metal, DX12, GL).
+wgpu = ["soft", "dep:wgpu"]
 
 [dependencies]
 font8x8 = { version = "0.3", optional = true }
 fontdue = { version = "0.9", optional = true }
 miniz_oxide = { version = "0.9", optional = true }
 miniquad = { version = "0.4", optional = true }
+wgpu = { version = "30", optional = true }
 
 [dev-dependencies]
 minifb = "0.29"
 miniz_oxide = "0.9"
 miniquad = "0.4"
+winit = "0.30"
+pollster = "0.4"
 
 [[example]]
 name = "demo"

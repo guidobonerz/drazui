@@ -354,8 +354,43 @@ cargo run --example demo --features gpu -- --soft     # software renderer for co
 ```
 
 `examples/common/mod.rs` shows the complete miniquad event loop. For another GPU
-API (wgpu, Vulkan, ...), `gpu::Mesh::build` gives you the vertices, indices,
-clip batches and atlas pixels without touching OpenGL.
+API, `gpu::Mesh::build` gives you the vertices, indices, clip batches and atlas
+pixels without touching OpenGL.
+
+### wgpu
+
+The `wgpu` feature renders with [wgpu](https://wgpu.rs) (Vulkan, Metal, DX12 or
+GL). The renderer draws into a render pass you own, so the UI can share a frame
+with your own GPU content, and calls back at each `viewport` so that content
+ends up between the viewport background and the menus, popups and dialogs
+drawn later:
+
+```rust
+use drazui::wgpu::{wgpu, Renderer};   // wgpu is re-exported
+
+// setup
+let mut renderer = Renderer::new(&device, surface_format, 1); // 1 = no MSAA
+
+// every frame, after ui.end()
+renderer.prepare(&device, &queue, &ui, width, height);       // before the pass
+let mut pass = encoder.begin_render_pass(&desc);
+renderer.render(&mut pass, |layer, pass| {
+    // draw the content of viewport `layer.id`; the scissor is set to layer.rect
+});
+```
+
+```
+cargo run --example demo --features wgpu              # winit window
+cargo run --example demo --features wgpu -- --gl      # miniquad, if both features are on
+```
+
+- Colors are sRGB like everywhere in drazui. On a `*Srgb` target the shader
+  converts them to linear; a non-sRGB target (`Bgra8Unorm`) blends exactly like
+  the software renderer, which `tests/wgpu.rs` checks pixel by pixel.
+- The pipeline, bind group, buffers, scissor and viewport the callback sets
+  are reset after it returns.
+- `gpu::Mesh` is shared by both GPU renderers; `Mesh::layers` says where the
+  viewports fall between its batches.
 
 ## Other backends
 
